@@ -30,6 +30,8 @@ export const getObservation = (id) => api.get(`/observations/${id}`).then((r) =>
 export const deleteObservation = (id) => api.delete(`/observations/${id}`).then((r) => r.data)
 export const getDiscoveries = (method = 'dbscan') =>
   api.get('/discoveries', { params: { method } }).then((r) => r.data)
+export const recomputeDiscoveries = (method = 'dbscan') =>
+  api.post('/discoveries/recompute', null, { params: { method } }).then((r) => r.data)
 export const getBiodiversityAnalytics = () => api.get('/biodiversity/analytics').then((r) => r.data)
 export const getInvestigations = () => api.get('/investigations').then((r) => r.data)
 export const updateInvestigation = (id, payload) =>
@@ -70,4 +72,18 @@ export const analyzeImage = (file, metadata = {}) => {
     headers: { 'Content-Type': 'multipart/form-data' },
   }).then((r) => r.data)
 }
+
+// Mission 02 – The Ghost Population API helpers
+export const getGhostOverview = () => api.get('/ghost/overview').then((r) => r.data)
+export const getGhostInventory = () => api.get('/ghost/inventory').then((r) => r.data)
+export const getGhostDataQuality = () => api.get('/ghost/data-quality').then((r) => r.data)
+export const getGhostOccupancy = (params = {}) => api.get('/ghost/occupancy', { params }).then((r) => r.data)
+export const getGhostChanges = (params = {}) => api.get('/ghost/changes', { params }).then((r) => r.data)
+export const getGhostUncertainty = () => api.get('/ghost/uncertainty').then((r) => r.data)
+export const getGhostRegions = () => api.get('/ghost/regions').then((r) => r.data)
+export const getGhostSites = (params = {}) => api.get('/ghost/sites', { params }).then((r) => r.data)
+export const getGhostOptimize = (params = {}) => api.get('/ghost/optimize', { params }).then((r) => r.data)
+export const postGhostOptimize = (payload = {}) => api.post('/ghost/optimize', payload).then((r) => r.data)
+export const recomputeGhostPipeline = () => api.post('/ghost/recompute').then((r) => r.data)
+export const getGhostExportUrl = (format = 'json') => `${API_BASE_URL}/ghost/export?format=${format}`
 

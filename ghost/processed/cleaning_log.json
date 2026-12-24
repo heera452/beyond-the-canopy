@@ -1,0 +1,129 @@
+{
+  "cleaning_log": [
+    {
+      "dataset": "sites",
+      "step": "cal_blind_tagging",
+      "affected_records": 120,
+      "detail": "Tagged 60 CAL and 60 BLIND sites."
+    },
+    {
+      "dataset": "species",
+      "step": "standardize_ids",
+      "affected_records": 10,
+      "detail": "Standardized species_id (upper) and guild (lower)."
+    },
+    {
+      "dataset": "habitat_by_wave",
+      "step": "standardize_keys",
+      "affected_records": 25,
+      "detail": "Trimmed whitespace and upper-cased site_id and wave."
+    },
+    {
+      "dataset": "habitat_by_wave",
+      "step": "deduplicate",
+      "affected_records": 12,
+      "detail": "Removed exact duplicate (site_id, wave) habitat rows."
+    },
+    {
+      "dataset": "habitat_by_wave",
+      "step": "clip_out_of_range",
+      "affected_records": 15,
+      "detail": "Clipped out-of-range habitat indices to [0, 1]."
+    },
+    {
+      "dataset": "habitat_by_wave",
+      "step": "impute_missing_cal_only",
+      "affected_records": 44,
+      "detail": "Imputed missing habitat values using CAL-only wave medians."
+    },
+    {
+      "dataset": "surveys",
+      "step": "standardize_categoricals",
+      "affected_records": 548,
+      "detail": "Standardized whitespace/casing on IDs, wave, modality, firmware, time_of_day."
+    },
+    {
+      "dataset": "surveys",
+      "step": "deduplicate",
+      "affected_records": 104,
+      "detail": "Removed exact duplicate survey_id rows."
+    },
+    {
+      "dataset": "surveys",
+      "step": "fix_negative_active_minutes",
+      "affected_records": 19,
+      "detail": "Replaced negative active_minutes (-5 sentinel) with CAL wave\u00d7modality median."
+    },
+    {
+      "dataset": "surveys",
+      "step": "cap_over_scheduled_minutes",
+      "affected_records": 15,
+      "detail": "Capped active_minutes exceeding scheduled_minutes."
+    },
+    {
+      "dataset": "surveys",
+      "step": "impute_active_minutes_cal_only",
+      "affected_records": 57,
+      "detail": "Imputed missing active_minutes using CAL-only wave\u00d7modality medians."
+    },
+    {
+      "dataset": "surveys",
+      "step": "clip_env_indices",
+      "affected_records": 110,
+      "detail": "Clipped noise/obstruction/rain indices outside [0, 1]."
+    },
+    {
+      "dataset": "surveys",
+      "step": "impute_env_indices_cal_only",
+      "affected_records": 421,
+      "detail": "Imputed missing environmental indices with CAL-only wave medians."
+    },
+    {
+      "dataset": "detector_outputs",
+      "step": "standardize_keys",
+      "affected_records": 1395,
+      "detail": "Trimmed whitespace and upper-cased survey_id and species_id."
+    },
+    {
+      "dataset": "detector_outputs",
+      "step": "deduplicate",
+      "affected_records": 1037,
+      "detail": "Removed exact duplicate (survey_id, species_id) detector rows."
+    },
+    {
+      "dataset": "detector_outputs",
+      "step": "normalize_reported_detection",
+      "affected_records": 211,
+      "detail": "Converted string booleans ('true'/'false') to numeric 1/0."
+    },
+    {
+      "dataset": "detector_outputs",
+      "step": "convert_pct_model_score",
+      "affected_records": 260,
+      "detail": "Converted percentage-string model scores to [0, 1] decimals."
+    },
+    {
+      "dataset": "detector_outputs",
+      "step": "clip_model_score",
+      "affected_records": 195,
+      "detail": "Clipped out-of-range model scores to [0, 1]."
+    },
+    {
+      "dataset": "detector_outputs",
+      "step": "sanitize_negative_event_count",
+      "affected_records": 135,
+      "detail": "Masked negative event_count (-1 sentinel) as missing."
+    }
+  ],
+  "inconsistencies": {
+    "zero_effort_surveys": 443,
+    "negative_active_minutes_with_detections": 189,
+    "det_1_with_zero_events": 0,
+    "det_0_with_positive_events": 0,
+    "det_0_with_high_score_gt_055": 77,
+    "det_1_with_low_score_lt_050": 14,
+    "missing_detection_rows": 4702,
+    "missing_detection_on_active_surveys": 272,
+    "orphan_detector_survey_ids": 0
+  }
+}

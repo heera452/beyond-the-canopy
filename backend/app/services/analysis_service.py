@@ -58,6 +58,7 @@ def serialize_observation(obs: Observation, include_details: bool = True) -> Dic
         "model_used": obs.model_used,
         "model_status": obs.model_status,
         "is_sample_data": bool(obs.is_sample_data),
+        "file_hash": obs.file_hash,
         "explanation": obs.explanation,
         "analysis_details": details,
         "investigation": (
@@ -124,8 +125,24 @@ def _create_ecological_metadata(
         db.add(meta)
 
 
-def recompute_clusters(db: Session, method: str = "dbscan") -> Dict[str, Any]:
-    """Re-run unsupervised clustering separately for unfamiliar audio and image observations."""
+def find_duplicate_observation(db: Session, obs_type: str, file_hash: str) -> Optional[Observation]:
+    """Return earliest existing non-sample observation matching type + SHA-256 content hash."""
+    if not file_hash:
+        return None
+    return (
+        db.query(Observation)
+        .filter(
+            Observation.observation_type == obs_type,
+            Observation.file_hash == file_hash,
+            Observation.is_sample_data == False,  # noqa: E712
+        )
+        .order_by(Observation.id.asc())
+        .first()
+    )
+
+
+def _compute_clusters_in_memory(db: Session, method: str = "dbscan") -> Dict[str, Any]:
+    """Compute unsupervised clusters strictly in memory without modifying or committing DB state."""
     unfamiliar_statuses = {STATUS_UNKNOWN, STATUS_AMBIGUOUS, STATUS_REVIEW}
     unfamiliar = (
         db.query(Observation)
@@ -135,10 +152,8 @@ def recompute_clusters(db: Session, method: str = "dbscan") -> Dict[str, Any]:
 
     audio_items = []
     image_items = []
-    obs_map: Dict[int, Observation] = {}
 
     for o in unfamiliar:
-        obs_map[o.id] = o
         vec = _parse_json(o.feature_vector_json)
         if not isinstance(vec, list) or len(vec) == 0:
             continue
@@ -150,17 +165,34 @@ def recompute_clusters(db: Session, method: str = "dbscan") -> Dict[str, Any]:
 
     audio_res = cluster_unfamiliar_observations(audio_items, modality_prefix="A", method=method)
     image_res = cluster_unfamiliar_observations(image_items, modality_prefix="V", method=method)
+    return {
+        "audio_res": audio_res,
+        "image_res": image_res,
+        "assignments": {**audio_res["assignments"], **image_res["assignments"]},
+        "clusters": audio_res["clusters"] + image_res["clusters"],
+    }
 
-    # Clear cluster_id on known/noise records? Leave only unfamiliar ones assigned
-    for oid, cid in {**audio_res["assignments"], **image_res["assignments"]}.items():
+
+def recompute_clusters(db: Session, method: str = "dbscan") -> Dict[str, Any]:
+    """Explicitly recompute unsupervised clusters and persist cluster_id updates to the DB."""
+    computed = _compute_clusters_in_memory(db, method=method)
+    unfamiliar_statuses = {STATUS_UNKNOWN, STATUS_AMBIGUOUS, STATUS_REVIEW}
+    unfamiliar = (
+        db.query(Observation)
+        .filter(Observation.classification_status.in_(unfamiliar_statuses))
+        .all()
+    )
+    obs_map = {o.id: o for o in unfamiliar}
+
+    for oid, cid in computed["assignments"].items():
         if oid in obs_map:
             obs_map[oid].cluster_id = cid
 
     db.commit()
     return {
-        "audio_clustering": {k: v for k, v in audio_res.items() if k != "assignments"},
-        "image_clustering": {k: v for k, v in image_res.items() if k != "assignments"},
-        "clusters": audio_res["clusters"] + image_res["clusters"],
+        "audio_clustering": {k: v for k, v in computed["audio_res"].items() if k != "assignments"},
+        "image_clustering": {k: v for k, v in computed["image_res"].items() if k != "assignments"},
+        "clusters": computed["clusters"],
     }
 
 
@@ -172,6 +204,7 @@ def analyze_and_store_audio(
     location: Optional[str] = None,
     temperature: Optional[float] = None,
     environmental_conditions: Optional[str] = None,
+    file_hash: Optional[str] = None,
 ) -> Dict[str, Any]:
     # 1. Librosa preprocessing + feature extraction + spectrogram
     extracted = load_and_extract_audio(file_path)
@@ -253,6 +286,7 @@ def analyze_and_store_audio(
         model_used=classification["model_used"],
         model_status=classification["model_status"],
         is_sample_data=False,
+        file_hash=file_hash,
         explanation=explanation,
         feature_vector_json=json.dumps(extracted["feature_vector"]),
         analysis_details_json=json.dumps(details),
@@ -296,6 +330,7 @@ def analyze_and_store_image(
     location: Optional[str] = None,
     temperature: Optional[float] = None,
     environmental_conditions: Optional[str] = None,
+    file_hash: Optional[str] = None,
 ) -> Dict[str, Any]:
     # 1. Image validation & OpenCV quality/feature extraction
     extracted = load_and_extract_image(file_path)
@@ -370,6 +405,7 @@ def analyze_and_store_image(
         model_used=classification["model_used"],
         model_status=classification["model_status"],
         is_sample_data=False,
+        file_hash=file_hash,
         explanation=explanation,
         feature_vector_json=json.dumps(emb_vec),
         analysis_details_json=json.dumps(details),
@@ -582,7 +618,52 @@ def get_biodiversity_analytics(db: Session) -> Dict[str, Any]:
     }
 
 
+def get_discoveries_payload_readonly(db: Session, cluster_method: str = "dbscan") -> Dict[str, Any]:
+    """Read-only discoveries view: computes cluster preview in memory without mutating the DB."""
+    unfamiliar_statuses = {STATUS_UNKNOWN, STATUS_AMBIGUOUS, STATUS_REVIEW}
+    computed = _compute_clusters_in_memory(db, method=cluster_method)
+    assignments = computed["assignments"]
+
+    unfamiliar_obs = (
+        db.query(Observation)
+        .options(joinedload(Observation.investigation), joinedload(Observation.ecological_metadata))
+        .filter(Observation.classification_status.in_(unfamiliar_statuses))
+        .order_by(Observation.novelty_score.desc(), Observation.timestamp.desc())
+        .all()
+    )
+
+    cluster_map: Dict[str, Dict[str, Any]] = {
+        c["cluster_id"]: dict(c) for c in computed["clusters"]
+    }
+    serialized_obs = []
+    for obs in unfamiliar_obs:
+        preview_cid = assignments.get(obs.id, obs.cluster_id)
+        if preview_cid and preview_cid in cluster_map:
+            cluster_map[preview_cid].setdefault("sample_labels", []).append(obs.predicted_species)
+            cluster_map[preview_cid].setdefault("statuses", []).append(obs.classification_status)
+        item = serialize_observation(obs)
+        # Overlay preview cluster_id only in the JSON response copy (never mutates ORM/DB!)
+        item["cluster_id"] = preview_cid
+        item["persisted_cluster_id"] = obs.cluster_id
+        serialized_obs.append(item)
+
+    return {
+        "total_unfamiliar": len(unfamiliar_obs),
+        "persisted": False,
+        "cluster_method_audio": computed["audio_res"].get("method"),
+        "cluster_method_image": computed["image_res"].get("method"),
+        "clusters": list(cluster_map.values()),
+        "observations": serialized_obs,
+        "scientific_disclaimer": (
+            "EcoSage AI NEVER declares a newly discovered species automatically. "
+            "Clusters represent statistically recurring 'Potential Unknown Biological Observations' "
+            "requiring taxonomic review and field validation."
+        ),
+    }
+
+
 def get_discoveries_payload(db: Session, cluster_method: str = "dbscan") -> Dict[str, Any]:
+    """Explicit cluster recomputation: persists updated cluster_id values to SQLite."""
     unfamiliar_statuses = {STATUS_UNKNOWN, STATUS_AMBIGUOUS, STATUS_REVIEW}
     clustering = recompute_clusters(db, method=cluster_method)
 
@@ -602,6 +683,7 @@ def get_discoveries_payload(db: Session, cluster_method: str = "dbscan") -> Dict
 
     return {
         "total_unfamiliar": len(unfamiliar_obs),
+        "persisted": True,
         "cluster_method_audio": clustering["audio_clustering"].get("method"),
         "cluster_method_image": clustering["image_clustering"].get("method"),
         "clusters": list(cluster_map.values()),

@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import desc
 from sqlalchemy.orm import Session, joinedload
 
@@ -21,13 +22,19 @@ from backend.app.services.analysis_service import (
     analyze_and_store_audio,
     analyze_and_store_image,
     clear_sample_data,
+    find_duplicate_observation,
     get_biodiversity_analytics,
     get_dashboard_stats,
     get_discoveries_payload,
+    get_discoveries_payload_readonly,
     seed_labeled_sample_data,
     serialize_observation,
 )
-from backend.app.utils.file_utils import safe_delete_upload, save_validated_upload
+from backend.app.utils.file_utils import (
+    persist_upload_bytes,
+    read_and_validate_upload,
+    safe_delete_upload,
+)
 
 router = APIRouter(prefix="/api", tags=["EcoSage AI API"])
 
@@ -77,7 +84,24 @@ async def analyze_audio_endpoint(
         except ValueError:
             raise HTTPException(status_code=400, detail="Temperature must be a valid number (°C).")
 
-    dest_path, _url, orig_name = await save_validated_upload(file, kind="audio")
+    content, ext, orig_name, sha256 = await read_and_validate_upload(file, kind="audio")
+    duplicate = find_duplicate_observation(db, "audio", sha256)
+    if duplicate is not None:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": (
+                    f"Duplicate audio upload detected: identical file matches Observation #{duplicate.id} "
+                    f"('{duplicate.original_filename or duplicate.predicted_species}'). No new record was created."
+                ),
+                "duplicate": True,
+                "observation_type": "audio",
+                "file_hash": sha256,
+                "existing_observation_id": duplicate.id,
+            },
+        )
+
+    dest_path, _url = persist_upload_bytes(content, ext, kind="audio")
     try:
         result = analyze_and_store_audio(
             db=db,
@@ -87,6 +111,7 @@ async def analyze_audio_endpoint(
             location=location,
             temperature=parsed_temp,
             environmental_conditions=environmental_conditions,
+            file_hash=sha256,
         )
         return result
     except RuntimeError as exc:
@@ -116,7 +141,24 @@ async def analyze_image_endpoint(
         except ValueError:
             raise HTTPException(status_code=400, detail="Temperature must be a valid number (°C).")
 
-    dest_path, _url, orig_name = await save_validated_upload(file, kind="image")
+    content, ext, orig_name, sha256 = await read_and_validate_upload(file, kind="image")
+    duplicate = find_duplicate_observation(db, "image", sha256)
+    if duplicate is not None:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": (
+                    f"Duplicate image upload detected: identical file matches Observation #{duplicate.id} "
+                    f"('{duplicate.original_filename or duplicate.predicted_species}'). No new record was created."
+                ),
+                "duplicate": True,
+                "observation_type": "image",
+                "file_hash": sha256,
+                "existing_observation_id": duplicate.id,
+            },
+        )
+
+    dest_path, _url = persist_upload_bytes(content, ext, kind="image")
     try:
         result = analyze_and_store_image(
             db=db,
@@ -126,6 +168,7 @@ async def analyze_image_endpoint(
             location=location,
             temperature=parsed_temp,
             environmental_conditions=environmental_conditions,
+            file_hash=sha256,
         )
         return result
     except ValueError as exc:
@@ -216,6 +259,16 @@ def list_discoveries(
     method: str = Query("dbscan", pattern="^(dbscan|kmeans)$"),
     db: Session = Depends(get_db),
 ):
+    """Read-only discoveries listing: previews clusters in memory without modifying SQLite."""
+    return get_discoveries_payload_readonly(db, cluster_method=method)
+
+
+@router.post("/discoveries/recompute")
+def recompute_discoveries(
+    method: str = Query("dbscan", pattern="^(dbscan|kmeans)$"),
+    db: Session = Depends(get_db),
+):
+    """Explicit cluster recomputation endpoint that persists updated cluster_id values."""
     return get_discoveries_payload(db, cluster_method=method)
 
 
@@ -373,24 +426,35 @@ def multimodal_fuse_endpoint(payload: MultimodalFusionRequest, db: Session = Dep
         if not image_obs:
             raise HTTPException(status_code=404, detail="Image observation not found.")
 
-    audio_dict = (
-        {
-            "predicted_label": audio_obs.predicted_species,
-            "category": audio_obs.predicted_category,
-            "confidence": audio_obs.confidence,
+    def _obs_to_fusion_dict(obs: Optional[Observation]) -> Optional[Dict[str, Any]]:
+        if obs is None:
+            return None
+        details: Dict[str, Any] = {}
+        if obs.analysis_details_json:
+            try:
+                parsed = json.loads(obs.analysis_details_json)
+                if isinstance(parsed, dict):
+                    details = parsed
+            except Exception:
+                details = {}
+        model_status = obs.model_status
+        is_fallback = bool(
+            details.get("is_fallback") is True
+            or obs.is_sample_data
+            or model_status in ("fallback_heuristic_only", "fallback_features_only", "sample_data")
+        )
+        return {
+            "predicted_label": obs.predicted_species,
+            "category": obs.predicted_category,
+            "confidence": obs.confidence,
+            "is_fallback": is_fallback,
+            "detected_animal": details.get("detected_animal"),
+            "detected_sound": details.get("detected_sound"),
+            "model_status": model_status,
         }
-        if audio_obs
-        else None
-    )
-    image_dict = (
-        {
-            "predicted_label": image_obs.predicted_species,
-            "category": image_obs.predicted_category,
-            "confidence": image_obs.confidence,
-        }
-        if image_obs
-        else None
-    )
+
+    audio_dict = _obs_to_fusion_dict(audio_obs)
+    image_dict = _obs_to_fusion_dict(image_obs)
     meta_source = (image_obs.ecological_metadata if image_obs else None) or (
         audio_obs.ecological_metadata if audio_obs else None
     )

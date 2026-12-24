@@ -11,6 +11,7 @@ import {
   Menu,
   X,
   ArrowUpRight,
+  Radar,
 } from 'lucide-react'
 import EcoLogo from '../common/EcoLogo'
 import { getHealth } from '../../services/api'
@@ -22,6 +23,7 @@ const NAV_PRIMARY = [
 ]
 
 const NAV_INTELLIGENCE = [
+  { to: '/ghost', label: 'Ghost Population', icon: Radar },
   { to: '/discoveries', label: 'Unknown Discoveries', icon: Sparkles },
   { to: '/biodiversity', label: 'Biodiversity Analytics', icon: BarChart3 },
   { to: '/investigations', label: 'Investigations', icon: ClipboardCheck },
@@ -32,6 +34,7 @@ const PAGE_TITLES = {
   '/dashboard': { title: 'Dashboard Overview', sub: 'Real-time biodiversity monitoring & novelty summary' },
   '/audio': { title: 'Bio-Acoustic Analysis', sub: 'Librosa spectral extraction & pretrained audio classification' },
   '/image': { title: 'Wildlife Image Analysis', sub: 'Camera-trap vision inference & saliency inspection' },
+  '/ghost': { title: 'The Ghost Population (Mission 02)', sub: 'Sampling-bias correction, occupancy modeling & field-audit optimization' },
   '/discoveries': { title: 'Unknown Species Discovery', sub: 'Unsupervised clustering & novelty triage pipeline' },
   '/biodiversity': { title: 'Biodiversity Analytics', sub: 'Ecological richness, habitats & temporal distributions' },
   '/investigations': { title: 'Investigation & Reports', sub: 'Scientific verification workflow & CSV reporting' },

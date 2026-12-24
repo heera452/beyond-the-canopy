@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.app.database.db import init_db
 from backend.app.routes.api import router as api_router
 from backend.app.utils.file_utils import UPLOAD_ROOT
+from ghost.services.router import router as ghost_router
 
 try:
     from dotenv import load_dotenv
@@ -52,6 +53,7 @@ UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_ROOT)), name="uploads")
 
 app.include_router(api_router)
+app.include_router(ghost_router)
 
 
 @app.get("/")

@@ -37,6 +37,7 @@ class Observation(Base):
     model_used = Column(String(255), nullable=True)
     model_status = Column(String(64), nullable=True)
     is_sample_data = Column(Boolean, default=False, nullable=False)
+    file_hash = Column(String(64), nullable=True, index=True)
     explanation = Column(Text, nullable=True)
 
     # JSON-encoded rich payloads for explainability, charts, and novelty baseline vectors

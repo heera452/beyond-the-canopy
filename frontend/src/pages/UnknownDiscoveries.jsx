@@ -5,6 +5,7 @@ import EmptyState from '../components/common/EmptyState'
 import { useAsyncData } from '../hooks/useAsyncData'
 import {
   getDiscoveries,
+  recomputeDiscoveries,
   getObservations,
   fuseMultimodal,
   extractApiError,
@@ -13,8 +14,27 @@ import { formatDateTime, formatPct, priorityBadgeClass } from '../utils/format'
 
 export default function UnknownDiscoveries() {
   const [method, setMethod] = useState('dbscan')
-  const { data, loading, error, reload } = useAsyncData(() => getDiscoveries(method), [method])
+  const { data, loading, error, setData } = useAsyncData(() => getDiscoveries(method), [method])
   const { data: allObs } = useAsyncData(() => getObservations({}), [])
+  const [reclustering, setReclustering] = useState(false)
+  const [reclusterMsg, setReclusterMsg] = useState(null)
+
+  const handleRecluster = async () => {
+    setReclustering(true)
+    setReclusterMsg(null)
+    try {
+      const res = await recomputeDiscoveries(method)
+      setData(res)
+      setReclusterMsg({
+        type: 'success',
+        text: `Clusters recomputed and saved using ${method.toUpperCase()} (${res.clusters?.length || 0} cluster(s)).`,
+      })
+    } catch (err) {
+      setReclusterMsg({ type: 'error', text: extractApiError(err) })
+    } finally {
+      setReclustering(false)
+    }
+  }
 
   // Interactive Multimodal Evidence Fusion tool
   const [audioId, setAudioId] = useState('')
@@ -65,8 +85,8 @@ export default function UnknownDiscoveries() {
             <option value="dbscan">DBSCAN Clustering</option>
             <option value="kmeans">K-Means Clustering</option>
           </select>
-          <button className="btn btn-outline btn-sm" onClick={reload} disabled={loading}>
-            <RefreshCw size={14} /> Re-cluster
+          <button className="btn btn-outline btn-sm" onClick={handleRecluster} disabled={loading || reclustering}>
+            <RefreshCw size={14} /> {reclustering ? 'Saving…' : 'Re-cluster'}
           </button>
         </div>
       </div>
@@ -84,6 +104,15 @@ export default function UnknownDiscoveries() {
       {error && (
         <div className="notice notice-error" style={{ marginBottom: 18 }}>
           <AlertTriangle size={16} /> <div>{error}</div>
+        </div>
+      )}
+
+      {reclusterMsg && (
+        <div
+          className={`notice ${reclusterMsg.type === 'error' ? 'notice-error' : 'notice-forest'}`}
+          style={{ marginBottom: 18 }}
+        >
+          <div>{reclusterMsg.text}</div>
         </div>
       )}
 
@@ -224,7 +253,7 @@ export default function UnknownDiscoveries() {
           <div className="notice notice-error" style={{ marginTop: 14 }}>{fusionErr}</div>
         )}
         {fusionResult && (
-          <div className="notice notice-forest" style={{ marginTop: 14, flexDirection: 'column', gap: 6 }}>
+          <div className="notice notice-forest" style={{ marginTop: 14, flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 8 }}>
               <strong>Result: {fusionResult.fused_prediction}</strong>
               <span className="badge badge-cluster">
@@ -232,6 +261,31 @@ export default function UnknownDiscoveries() {
               </span>
             </div>
             <div style={{ fontSize: '0.83rem' }}>{fusionResult.explanation}</div>
+            {(fusionResult.audio_evidence || fusionResult.image_evidence) && (
+              <div className="grid-2" style={{ width: '100%', gap: 10, marginTop: 4 }}>
+                {fusionResult.audio_evidence && (
+                  <div style={{ padding: 10, borderRadius: 8, background: '#FFFFFF', border: '1px solid #bfd7c5', fontSize: '0.78rem' }}>
+                    <strong>Audio Evidence</strong>
+                    <div>Animal: {fusionResult.audio_evidence.detected_animal || 'None detected'}</div>
+                    <div>Sound: {fusionResult.audio_evidence.detected_sound || 'None detected'}</div>
+                    <div>
+                      Model: <code>{fusionResult.audio_evidence.model_status || 'unknown'}</code>
+                      {fusionResult.audio_evidence.is_fallback ? ' (fallback)' : ''}
+                    </div>
+                  </div>
+                )}
+                {fusionResult.image_evidence && (
+                  <div style={{ padding: 10, borderRadius: 8, background: '#FFFFFF', border: '1px solid #bfd7c5', fontSize: '0.78rem' }}>
+                    <strong>Image Evidence</strong>
+                    <div>Animal: {fusionResult.image_evidence.detected_animal || 'None detected'}</div>
+                    <div>
+                      Model: <code>{fusionResult.image_evidence.model_status || 'unknown'}</code>
+                      {fusionResult.image_evidence.is_fallback ? ' (fallback)' : ''}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

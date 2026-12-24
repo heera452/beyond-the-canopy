@@ -53,6 +53,7 @@ class ObservationResponse(BaseModel):
     model_used: Optional[str] = None
     model_status: Optional[str] = None
     is_sample_data: bool = False
+    file_hash: Optional[str] = None
     explanation: Optional[str] = None
     analysis_details: Optional[Dict[str, Any]] = None
     investigation: Optional[InvestigationSchema] = None

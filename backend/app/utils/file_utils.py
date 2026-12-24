@@ -1,6 +1,7 @@
 """File validation, size limits, and safe UUID-based storage helpers."""
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import uuid
@@ -31,21 +32,21 @@ def sanitize_filename(filename: str) -> str:
     return cleaned[:120] or "upload"
 
 
-async def save_validated_upload(upload: UploadFile, kind: str) -> Tuple[Path, str, str]:
-    """Validate file extension and size, persist under a safe UUID filename.
+def compute_bytes_sha256(content: bytes) -> str:
+    """Compute SHA-256 hex digest for uploaded file bytes."""
+    return hashlib.sha256(content).hexdigest()
 
-    Returns (absolute_path, relative_url_path, safe_original_filename).
+
+async def read_and_validate_upload(upload: UploadFile, kind: str) -> Tuple[bytes, str, str, str]:
+    """Validate file extension/size and return (content, ext, safe_original_name, sha256_hex)
+    without writing to disk (allows duplicate checks before storing files).
     """
     if kind == "audio":
         allowed = ALLOWED_AUDIO_EXTENSIONS
         max_bytes = MAX_AUDIO_BYTES
-        dest_dir = AUDIO_DIR
-        url_prefix = "/uploads/audio"
     elif kind == "image":
         allowed = ALLOWED_IMAGE_EXTENSIONS
         max_bytes = MAX_IMAGE_BYTES
-        dest_dir = IMAGE_DIR
-        url_prefix = "/uploads/images"
     else:
         raise HTTPException(status_code=400, detail="Unsupported upload kind.")
 
@@ -67,6 +68,20 @@ async def save_validated_upload(upload: UploadFile, kind: str) -> Tuple[Path, st
             detail=f"File exceeds maximum allowed size of {mb_limit} MB for {kind} uploads.",
         )
 
+    return content, ext, original_name, compute_bytes_sha256(content)
+
+
+def persist_upload_bytes(content: bytes, ext: str, kind: str) -> Tuple[Path, str]:
+    """Write validated upload bytes under a safe UUID filename inside UPLOAD_ROOT."""
+    if kind == "audio":
+        dest_dir = AUDIO_DIR
+        url_prefix = "/uploads/audio"
+    elif kind == "image":
+        dest_dir = IMAGE_DIR
+        url_prefix = "/uploads/images"
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported upload kind.")
+
     safe_name = f"{uuid.uuid4().hex}{ext}"
     dest_path = (dest_dir / safe_name).resolve()
 
@@ -77,7 +92,16 @@ async def save_validated_upload(upload: UploadFile, kind: str) -> Tuple[Path, st
     with open(dest_path, "wb") as f:
         f.write(content)
 
-    relative_url = f"{url_prefix}/{safe_name}"
+    return dest_path, f"{url_prefix}/{safe_name}"
+
+
+async def save_validated_upload(upload: UploadFile, kind: str) -> Tuple[Path, str, str]:
+    """Validate file extension and size, persist under a safe UUID filename.
+
+    Returns (absolute_path, relative_url_path, safe_original_filename).
+    """
+    content, ext, original_name, _sha = await read_and_validate_upload(upload, kind=kind)
+    dest_path, relative_url = persist_upload_bytes(content, ext, kind=kind)
     return dest_path, relative_url, original_name
 
 

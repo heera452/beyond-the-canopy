@@ -9,6 +9,7 @@ import UnknownDiscoveries from './pages/UnknownDiscoveries'
 import Biodiversity from './pages/Biodiversity'
 import Investigation from './pages/Investigation'
 import History from './pages/History'
+import GhostPopulation from './pages/GhostPopulation'
 
 export default function App() {
   return (
@@ -19,6 +20,7 @@ export default function App() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/audio" element={<AudioAnalysis />} />
           <Route path="/image" element={<ImageAnalysis />} />
+          <Route path="/ghost" element={<GhostPopulation />} />
           <Route path="/discoveries" element={<UnknownDiscoveries />} />
           <Route path="/biodiversity" element={<Biodiversity />} />
           <Route path="/investigations" element={<Investigation />} />
