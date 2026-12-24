@@ -11,6 +11,26 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 
+def _extract_modality_evidence(result: Optional[Dict[str, Any]], modality: str) -> Optional[Dict[str, Any]]:
+    if not result:
+        return None
+    model_status = result.get("model_status")
+    is_fallback = bool(
+        result.get("is_fallback") is True
+        or model_status in ("fallback_heuristic_only", "fallback_features_only", "sample_data")
+    )
+    return {
+        "modality": modality,
+        "predicted_label": result.get("predicted_label", "Unknown"),
+        "category": result.get("category", "other"),
+        "confidence": round(float(result.get("confidence", 0.0) or 0.0), 4),
+        "detected_animal": result.get("detected_animal"),
+        "detected_sound": result.get("detected_sound"),
+        "model_status": model_status,
+        "is_fallback": is_fallback,
+    }
+
+
 def fuse_evidence(
     audio_result: Optional[Dict[str, Any]] = None,
     image_result: Optional[Dict[str, Any]] = None,
@@ -24,15 +44,18 @@ def fuse_evidence(
         for k in ("habitat", "location", "temperature", "environmental_conditions")
     )
 
+    audio_ev = _extract_modality_evidence(audio_result, "audio")
+    image_ev = _extract_modality_evidence(image_result, "image")
+
     available_modalities: List[str] = []
-    if audio_result:
+    if audio_ev:
         available_modalities.append("audio")
-    if image_result:
+    if image_ev:
         available_modalities.append("image")
     if has_meta:
         available_modalities.append("ecological_metadata")
 
-    if not audio_result and not image_result:
+    if not audio_ev and not image_ev:
         return {
             "mode": "none",
             "available_modalities": available_modalities,
@@ -41,46 +64,62 @@ def fuse_evidence(
             "agreement_status": "no_signal_modalities",
             "explanation": "No audio or image evidence provided for fusion.",
             "metadata_used": has_meta,
+            "audio_evidence": None,
+            "image_evidence": None,
         }
 
     # Single modality: Audio only
-    if audio_result and not image_result:
-        a_conf = float(audio_result.get("confidence", 0.0))
-        a_label = audio_result.get("predicted_label", "Unknown")
+    if audio_ev and not image_ev:
+        a_conf = float(audio_ev["confidence"])
+        a_label = audio_ev["predicted_label"]
         meta_note = _summarize_metadata(meta) if has_meta else "No ecological metadata supplied."
+        fallback_note = (
+            " Note: audio relied on heuristic fallback rather than a loaded pretrained classifier."
+            if audio_ev["is_fallback"]
+            else ""
+        )
         return {
             "mode": "audio_only",
             "available_modalities": available_modalities,
             "fused_prediction": a_label,
             "fused_confidence": round(a_conf, 4),
-            "agreement_status": "single_modality",
+            "agreement_status": "insufficient_evidence" if audio_ev["is_fallback"] else "single_modality",
             "explanation": (
                 f"Evidence relies solely on bio-acoustic analysis ('{a_label}', confidence {a_conf:.2f}). "
-                f"{meta_note} Pair with camera-trap imagery from the same event to corroborate taxon identity."
+                f"{meta_note}{fallback_note} Pair with camera-trap imagery from the same event to corroborate taxon identity."
             ),
             "metadata_used": has_meta,
+            "audio_evidence": audio_ev,
+            "image_evidence": None,
         }
 
     # Single modality: Image only
-    if image_result and not audio_result:
-        v_conf = float(image_result.get("confidence", 0.0))
-        v_label = image_result.get("predicted_label", "Unknown")
+    if image_ev and not audio_ev:
+        v_conf = float(image_ev["confidence"])
+        v_label = image_ev["predicted_label"]
         meta_note = _summarize_metadata(meta) if has_meta else "No ecological metadata supplied."
+        fallback_note = (
+            " Note: image relied on fallback visual descriptors rather than a loaded pretrained classifier."
+            if image_ev["is_fallback"]
+            else ""
+        )
         return {
             "mode": "image_only",
             "available_modalities": available_modalities,
             "fused_prediction": v_label,
             "fused_confidence": round(v_conf, 4),
-            "agreement_status": "single_modality",
+            "agreement_status": "insufficient_evidence" if image_ev["is_fallback"] else "single_modality",
             "explanation": (
                 f"Evidence relies solely on visual analysis ('{v_label}', confidence {v_conf:.2f}). "
-                f"{meta_note} Pair with co-located audio from the same recording event to strengthen confidence."
+                f"{meta_note}{fallback_note} Pair with co-located audio from the same recording event to strengthen confidence."
             ),
             "metadata_used": has_meta,
+            "audio_evidence": None,
+            "image_evidence": image_ev,
         }
 
     # Both modalities provided — verify explicit pairing safeguard!
-    assert audio_result is not None and image_result is not None
+    assert audio_ev is not None and image_ev is not None
     if not explicitly_paired:
         return {
             "mode": "unpaired_warning",
@@ -94,15 +133,20 @@ def fuse_evidence(
                 "merge unrelated observations."
             ),
             "metadata_used": has_meta,
+            "audio_evidence": audio_ev,
+            "image_evidence": image_ev,
         }
 
-    a_label = str(audio_result.get("predicted_label", "Unknown"))
-    a_cat = str(audio_result.get("category", "other"))
-    a_conf = float(audio_result.get("confidence", 0.0))
+    a_label = str(audio_ev["predicted_label"])
+    a_cat = str(audio_ev["category"])
+    a_conf = float(audio_ev["confidence"])
+    a_animal = audio_ev.get("detected_animal")
+    a_sound = audio_ev.get("detected_sound")
 
-    v_label = str(image_result.get("predicted_label", "Unknown"))
-    v_cat = str(image_result.get("category", "other"))
-    v_conf = float(image_result.get("confidence", 0.0))
+    v_label = str(image_ev["predicted_label"])
+    v_cat = str(image_ev["category"])
+    v_conf = float(image_ev["confidence"])
+    v_animal = image_ev.get("detected_animal")
 
     # Confidence-aware weighting
     total_w = max(a_conf + v_conf, 1e-6)
@@ -117,37 +161,50 @@ def fuse_evidence(
         "unknown", "heuristic", "acoustic", "visual", "audio", "image",
         "sample", "demo", "reference", "pattern", "repeat", "call", "species",
         "wildlife", "animal", "animals", "wild", "bio", "noise", "ambient",
-        "environmental", "low", "high", "light", "energy", "potential",
+        "environmental", "low", "high", "light", "energy", "potential", "none",
     }
 
-    def _taxon_tokens(lbl: str) -> set:
-        cleaned = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", lbl.lower())
-        words = re.findall(r"[a-z]{3,}", cleaned)
-        return {w for w in words if w not in GENERIC_TOKENS}
+    def _taxon_tokens(*labels: Optional[str]) -> set:
+        tokens = set()
+        for lbl in labels:
+            if not lbl:
+                continue
+            cleaned = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", str(lbl).lower())
+            tokens.update(w for w in re.findall(r"[a-z]{3,}", cleaned) if w not in GENERIC_TOKENS)
+        return tokens
 
-    a_tokens = _taxon_tokens(a_label)
-    v_tokens = _taxon_tokens(v_label)
-    is_either_offline = ("offline" in a_label.lower() or "offline" in v_label.lower()
-                         or a_cat == "unknown" or v_cat == "unknown")
-    label_overlap = bool(a_tokens & v_tokens) and not is_either_offline
+    a_tokens = _taxon_tokens(a_label, a_animal)
+    v_tokens = _taxon_tokens(v_label, v_animal)
+    is_either_fallback = bool(
+        audio_ev["is_fallback"]
+        or image_ev["is_fallback"]
+        or "offline" in a_label.lower()
+        or "offline" in v_label.lower()
+        or a_cat == "unknown"
+        or v_cat == "unknown"
+    )
+    label_overlap = bool(a_tokens & v_tokens) and not is_either_fallback
     same_bio_domain = (a_cat == "biological" and v_cat in ("bird", "wildlife", "domestic_animal"))
     noise_vs_wildlife = (a_cat == "environmental_noise" and v_cat in ("bird", "wildlife", "domestic_animal"))
 
-    if is_either_offline:
+    if is_either_fallback:
         agreement = "insufficient_evidence"
         fused_label = f"Pending Pretrained Models ({a_label} + {v_label})"
         fused_conf = round(min(a_conf, v_conf), 4)
         reason = (
-            "One or both observations were processed in offline/fallback mode without a pretrained "
-            "species classifier. Signal-level metadata is preserved, but taxon-level agreement cannot be confirmed."
+            "One or both observations used fallback/heuristic/sample mode rather than a loaded "
+            "pretrained classifier (audio model_status="
+            f"'{audio_ev['model_status']}', image model_status='{image_ev['model_status']}'). "
+            "Signal-level metadata is preserved, but taxon-level agreement cannot be confirmed."
         )
     elif label_overlap:
         agreement = "strong_agreement"
         fused_label = v_label if v_conf >= a_conf else a_label
         fused_conf = round(min(0.99, (w_audio * a_conf + w_vision * v_conf) * 1.12), 4)
+        sound_note = f" (sound: '{a_sound}')" if a_sound else ""
         reason = (
-            f"Audio ('{a_label}', {a_conf:.2f}) and image ('{v_label}', {v_conf:.2f}) show direct "
-            "label overlap — fused confidence boosted moderately."
+            f"Audio ('{a_label}'{sound_note}, {a_conf:.2f}) and image ('{v_label}', {v_conf:.2f}) show direct "
+            "taxon overlap — fused confidence boosted moderately."
         )
     elif same_bio_domain:
         agreement = "partial_agreement"
@@ -186,6 +243,8 @@ def fuse_evidence(
         "agreement_status": agreement,
         "explanation": f"{reason} {meta_note}",
         "metadata_used": has_meta,
+        "audio_evidence": audio_ev,
+        "image_evidence": image_ev,
     }
 
 
