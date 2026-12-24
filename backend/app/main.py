@@ -9,16 +9,17 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+# Load local .env BEFORE importing app/ai modules, without overriding host/Render env vars
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env", override=False)
+except Exception:
+    pass
+
 from backend.app.database.db import init_db
 from backend.app.routes.api import router as api_router
 from backend.app.utils.file_utils import UPLOAD_ROOT
 from ghost.services.router import router as ghost_router
-
-try:
-    from dotenv import load_dotenv
-    load_dotenv(Path(__file__).resolve().parent.parent.parent.parent / ".env")
-except Exception:
-    pass
 
 
 @asynccontextmanager

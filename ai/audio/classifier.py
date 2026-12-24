@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from ai.config import AUDIO_MODEL_NAME, ENABLE_HF_AUDIO_MODEL
+from ai.config import AUDIO_MODEL_NAME, is_hf_audio_model_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -143,14 +143,13 @@ def _classify_audioset_label(label: str) -> str:
 
 def _try_load_ast() -> Tuple[Any, Any, Optional[str]]:
     global _AST_MODEL, _AST_EXTRACTOR, _AST_LOAD_ERROR, _AST_ATTEMPTED
+    if not is_hf_audio_model_enabled():
+        return None, None, "Pretrained HF audio model disabled via ENABLE_HF_AUDIO_MODEL=false."
+
     if _AST_ATTEMPTED:
         return _AST_MODEL, _AST_EXTRACTOR, _AST_LOAD_ERROR
 
     _AST_ATTEMPTED = True
-    if not ENABLE_HF_AUDIO_MODEL:
-        _AST_LOAD_ERROR = "Pretrained HF audio model disabled via ENABLE_HF_AUDIO_MODEL=false."
-        return None, None, _AST_LOAD_ERROR
-
     try:
         import torch  # noqa: F401
         from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
@@ -170,12 +169,17 @@ def _try_load_ast() -> Tuple[Any, Any, Optional[str]]:
 
 
 def get_audio_model_status() -> Dict[str, Any]:
+    enabled = is_hf_audio_model_enabled()
     return {
         "model_name": AUDIO_MODEL_NAME,
-        "enabled": ENABLE_HF_AUDIO_MODEL,
+        "enabled": enabled,
         "loaded": _AST_MODEL is not None,
         "attempted": _AST_ATTEMPTED,
-        "load_error": _AST_LOAD_ERROR,
+        "load_error": (
+            _AST_LOAD_ERROR
+            if enabled
+            else (_AST_LOAD_ERROR or "Pretrained HF audio model disabled via ENABLE_HF_AUDIO_MODEL=false.")
+        ),
     }
 
 
