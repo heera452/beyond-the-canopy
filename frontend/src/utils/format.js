@@ -1,3 +1,5 @@
+import { BACKEND_ORIGIN } from '../services/api'
+
 export function formatPct(val, digits = 1) {
   const n = Number(val ?? 0)
   return `${(n * 100).toFixed(digits)}%`
@@ -56,10 +58,9 @@ export function priorityBadgeClass(priority) {
 export function resolveMediaUrl(mediaUrl) {
   if (!mediaUrl) return null
   if (mediaUrl.startsWith('http://') || mediaUrl.startsWith('https://')) return mediaUrl
-  const apiBase = import.meta.env.VITE_API_BASE_URL || ''
-  if (apiBase.startsWith('http')) {
-    const origin = apiBase.replace(/\/api\/?$/, '')
-    return `${origin}${mediaUrl}`
+  if (BACKEND_ORIGIN) {
+    const normalizedPath = mediaUrl.startsWith('/') ? mediaUrl : `/${mediaUrl}`
+    return `${BACKEND_ORIGIN}${normalizedPath}`
   }
   return mediaUrl
 }

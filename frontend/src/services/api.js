@@ -1,6 +1,20 @@
 import axios from 'axios'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'
+const RAW_API_URL =
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_API_BASE_URL ||
+  ''
+
+export function normalizeApiBaseUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '')
+  if (!trimmed) return '/api'
+  // Collapse any trailing /api segments so requests always use /api exactly once
+  const withoutApi = trimmed.replace(/(\/api)+$/i, '')
+  return withoutApi ? `${withoutApi}/api` : '/api'
+}
+
+export const API_BASE_URL = normalizeApiBaseUrl(RAW_API_URL)
+export const BACKEND_ORIGIN = API_BASE_URL.replace(/\/api$/i, '')
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -18,7 +32,8 @@ export function extractApiError(err) {
     return 'Request timed out. If a pretrained model is downloading for the first time, please retry in a moment.'
   }
   if (err?.message === 'Network Error') {
-    return 'Cannot reach EcoSage AI backend. Ensure FastAPI is running on http://localhost:8000.'
+    const target = BACKEND_ORIGIN || 'http://localhost:8000'
+    return `Cannot reach EcoSage AI backend at ${target}. Please ensure the backend service is running and allows CORS from this origin.`
   }
   return err?.message || 'An unexpected error occurred.'
 }
