@@ -1,0 +1,2 @@
+"""EcoSage AI Backend Application."""
+
