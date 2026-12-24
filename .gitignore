@@ -5,3 +5,9 @@ __pycache__/
 .env
 node_modules/
 app_temp/
+__pycache__/
+*.py[cod]
+.env
+backend/uploads/
+frontend/dist/
+node_modules/
